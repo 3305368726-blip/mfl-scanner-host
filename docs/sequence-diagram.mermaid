@@ -1,0 +1,121 @@
+sequenceDiagram
+    actor User as 操作员
+    participant UI as PanelScanControl<br/>(Vue 组件)
+    participant Engine as scanEngine<br/>(状态机)
+    participant Planner as scanPlanner<br/>(路径规划)
+    participant Bridge as deviceBridge<br/>(BLE 通信)
+    participant MCU as ESP32-S3<br/>(scanner.cpp)
+    participant Motor as 步进电机<br/>(M1/M2/M3)
+    participant TMR as TMR 传感器<br/>(ADS1115 ×3)
+
+    Note over User,TMR: ═══ 面扫完整时序 (蛇形, 200×80mm, step=0.5mm, speed=20mm/s, z=1.0) ═══
+
+    User->>UI: 设置面扫参数并点击「开始扫描」
+    UI->>Engine: start(areaParams)
+
+    rect rgb(240, 248, 255)
+        Note over Engine,Planner: ══ PLANNING 阶段 ══
+        Engine->>Planner: planAreaScan(params)
+        Planner->>Planner: 校验参数合法性
+        Planner->>Planner: 计算 totalPoints = 64000
+        Planner->>Planner: 生成 taskId
+        Planner-->>Engine: ScanTask
+        Engine->>Engine: state = PLANNING
+    end
+
+    rect rgb(255, 248, 240)
+        Note over Engine,MCU: ══ 下发扫描指令 ══
+        Engine->>Planner: generateScanCommand(task)
+        Planner-->>Engine: "SCAN_AREA 0 0 200 80 0.5 0.5 20 0 1.0"
+        Engine->>Bridge: sendScanCommand(cmd)
+        Bridge->>MCU: BLE WRITE "SCAN_AREA 0 0 200 80 0.5 0.5 20 0 1.0"
+
+        MCU->>MCU: processSerialCommand()<br/>→ scanner_start_area(...)
+        MCU->>MCU: 填充 ScanTask 结构体<br/>totalPoints = 64000<br/>state = SCAN_MOVING
+        MCU->>Motor: startMotor(motor1)→X 轴移动至第 1 点
+        MCU->>Motor: startMotor(motor2)→Y 轴移动至第 1 点
+        MCU-->>Bridge: BLE NOTIFY {"type":"ack","status":"ok"}
+        MCU-->>Bridge: BLE NOTIFY {"type":"scan_start","mode":"area","total_points":64000}
+
+        Bridge-->>Engine: onScanStart 回调
+        Engine->>Engine: state = RUNNING
+        Engine-->>UI: 状态更新 → 进度条显示
+    end
+
+    rect rgb(240, 255, 240)
+        Note over MCU,TMR: ══ 逐点采集循环 (64000 次) ══
+
+        loop 每个采集点 (index 0..63999)
+
+            MCU->>MCU: [SCAN_MOVING] scanner_tick()
+            MCU->>Motor: runMotorPulse() 非阻塞脉冲
+            Motor-->>MCU: 三轴均停止 → 已到位
+            MCU->>MCU: state = SCAN_DWELLING
+
+            MCU->>MCU: [SCAN_DWELLING] 等待 dwellMs (300ms)
+            MCU->>MCU: state = SCAN_ACQUIRING
+
+            MCU->>TMR: [SCAN_ACQUIRING] 读取 ADS1115 ×3 通道
+            TMR-->>MCU: ch1=1.23mV, ch2=-0.45mV, ch3=2.10mV
+            MCU->>MCU: 组装 scan_data JSON
+
+            MCU-->>Bridge: BLE NOTIFY {"type":"scan_data",<br/>"idx":N,"x":x,"y":y,"z":z,<br/>"ch1":1.23,"ch2":-0.45,"ch3":2.10}
+            MCU-->>Bridge: BLE NOTIFY {"type":"scan_progress",<br/>"done":N+1,"total":64000,"x":x,"y":y}
+
+            Bridge-->>Engine: onScanData / onScanProgress 回调
+            Engine->>Engine: push 到 collectedPoints[]
+            Engine-->>UI: 更新热力图 + 信号曲线 + 进度条
+
+            MCU->>MCU: [SCAN_NEXT_POINT] _scanner_next_point()
+            alt 蛇形偶数行 → 正向
+                MCU->>MCU: nextX = x + stepX
+            else 蛇形奇数行 → 反向
+                MCU->>MCU: nextX = x - stepX
+            end
+            MCU->>MCU: 坐标→步数转换<br/>state = SCAN_MOVING
+            MCU->>Motor: startMotor() 移动至下一点
+        end
+    end
+
+    rect rgb(255, 255, 240)
+        Note over MCU,UI: ══ 扫描完成 ══
+        MCU->>MCU: state = SCAN_COMPLETED
+        MCU-->>Bridge: BLE NOTIFY {"type":"scan_complete",<br/>"total":64000,"elapsed_ms":2145000}
+
+        Bridge-->>Engine: onScanComplete 回调
+        Engine->>Engine: state = COMPLETED
+        Engine-->>UI: 扫描完成提示
+        UI-->>User: ✅ 面扫完成 (64000 点, 35.75 分钟)
+    end
+
+    Note over User,TMR: ═══ 途中暂停/恢复 ═══
+
+    User->>UI: 点击「暂停」
+    UI->>Engine: pause()
+    Engine->>Bridge: sendScanCommand("SCAN_PAUSE")
+    Bridge->>MCU: BLE WRITE "SCAN_PAUSE"
+    MCU->>MCU: 完成当前点采集后<br/>state = SCAN_PAUSED
+    MCU->>Motor: 锁轴保持力矩
+    MCU-->>Bridge: {"type":"scan_paused","at_point":1200}
+    Bridge-->>Engine: state = PAUSED
+    Engine-->>UI: 显示「继续」按钮
+
+    User->>UI: 点击「继续」
+    UI->>Engine: resume()
+    Engine->>Bridge: sendScanCommand("SCAN_RESUME")
+    Bridge->>MCU: BLE WRITE "SCAN_RESUME"
+    MCU->>MCU: state = SCAN_NEXT_POINT<br/>从 index=1200 继续
+    MCU->>Motor: startMotor() 继续移动
+
+    Note over User,TMR: ═══ 异常中止 ═══
+
+    User->>UI: 点击「中止」(二次确认)
+    UI->>Engine: abort()
+    Engine->>Bridge: sendScanCommand("SCAN_ABORT")
+    Bridge->>MCU: BLE WRITE "SCAN_ABORT"
+    MCU->>MCU: stopAllMotors()<br/>state = SCAN_ABORTED
+    MCU->>Motor: 立即停止 + 锁轴
+    MCU-->>Bridge: {"type":"scan_aborted","at_point":1200}
+    Bridge-->>Engine: state = ABORTED
+    Engine->>Engine: 保留已采集的 1200 个点
+    Engine-->>UI: 中止完成，数据已保留

@@ -1,0 +1,213 @@
+classDiagram
+    direction TB
+
+    %% ═══════════════════════════════════════
+    %%  上位机 TypeScript 类型 (src/core/scanTypes.ts)
+    %% ═══════════════════════════════════════
+
+    class ScanWaypoint {
+        +number index
+        +number x
+        +number y
+        +number z
+        +number dwellMs
+    }
+
+    class ScanDataPoint {
+        +number index
+        +number x
+        +number y
+        +number z
+        +number ch1
+        +number ch2
+        +number ch3
+        +number timestamp
+    }
+
+    class ScanTask {
+        +string id
+        +ScanMode mode
+        +PointScanParams | LineScanParams | AreaScanParams params
+        +number totalPoints
+        +number createdAt
+    }
+
+    class PointScanParams {
+        +number x
+        +number y
+        +number z
+        +number dwellMs
+    }
+
+    class LineScanParams {
+        +string axis
+        +number start
+        +number end
+        +number step
+        +number speed
+        +number z
+    }
+
+    class AreaScanParams {
+        +number x0
+        +number y0
+        +number width
+        +number height
+        +number stepX
+        +number stepY
+        +number speed
+        +AreaPathMode pathMode
+        +number z
+    }
+
+    class ScanRuntime {
+        +ScanEngineState state
+        +ScanTask task
+        +ScanDataPoint[] collectedPoints
+        +number currentPointIndex
+        +number startedAt
+        +number elapsedMs
+        +number estimatedRemainingMs
+        +string error
+    }
+
+    class ScanEngine {
+        -ScanRuntime runtime
+        -Function[] callbacks
+        +start(params, deviceBridge) void
+        +pause() void
+        +resume() void
+        +abort() void
+        +reset() void
+        +getState() ScanRuntime
+        +onStateChange(cb) void
+    }
+
+    class ScanPlanner {
+        +planPointScan(p) ScanTask
+        +planLineScan(p) ScanTask
+        +planAreaScan(p) ScanTask
+        +validateParams(mode, p) ValidationResult
+        +generateScanCommand(task) string
+    }
+
+    class DeviceBridge {
+        +state: DeviceState
+        +connectBLE() void
+        +connectSerial() void
+        +connectWebSocket() void
+        +bleSendCommand(cmd) void
+        +sendScanCommand(cmd) void
+        +onScanData(cb) void
+        +onScanProgress(cb) void
+        +onScanComplete(cb) void
+        +onScanError(cb) void
+        +disconnect() void
+    }
+
+    ScanTask --> PointScanParams : contains
+    ScanTask --> LineScanParams : contains
+    ScanTask --> AreaScanParams : contains
+    ScanRuntime --> ScanTask : tracks
+    ScanRuntime --> ScanDataPoint : collects
+    ScanEngine --> ScanRuntime : manages
+    ScanEngine --> ScanPlanner : uses
+    ScanEngine --> DeviceBridge : communicates via
+    ScanPlanner --> ScanTask : produces
+
+    %% ═══════════════════════════════════════
+    %%  下位机 C++ 类型 (src/scanner.h)
+    %% ═══════════════════════════════════════
+
+    class ScanTask_C {
+        +ScanMode mode
+        +ScanState state
+        +float pointX
+        +float pointY
+        +float pointZ
+        +int dwellMs
+        +char lineAxis
+        +float lineStart
+        +float lineEnd
+        +float lineStep
+        +float lineSpeed
+        +float lineZ
+        +float areaX0
+        +float areaY0
+        +float areaW
+        +float areaH
+        +float areaStepX
+        +float areaStepY
+        +float areaSpeed
+        +float areaZ
+        +AreaPathMode areaPathMode
+        +long totalPoints
+        +long currentPointIndex
+        +float currentX
+        +float currentY
+        +float currentZ
+        +float homeX
+        +float homeY
+        +float homeZ
+        +unsigned long scanStartTime
+        +unsigned long dwellStartTime
+        +int areaRow
+        +int areaCol
+        +int areaRows
+        +int areaCols
+        +boolean areaRowReverse
+    }
+
+    class Motor {
+        +int stepPin
+        +int dirPin
+        +int enPin
+        +boolean locked
+        +boolean running
+        +long totalSteps
+        +long stepsDone
+        +int direction
+        +unsigned int delayUs
+        +unsigned long lastPulseTime
+        +boolean pulseState
+    }
+
+    class ScannerModule {
+        +scanner_init() void
+        +scanner_tick() void
+        +scanner_start_point(x,y,z,dwell) void
+        +scanner_start_line(axis,start,end,step,speed,z) void
+        +scanner_start_area(x0,y0,w,h,sx,sy,speed,mode,z) void
+        +scanner_abort() void
+        +scanner_pause() void
+        +scanner_resume() void
+        +scanner_move_to(x,y,z) void
+        +scanner_set_zero() void
+        +scanner_home() void
+        +scanner_is_busy() bool
+        +mm_to_steps(mm, axis) long
+        -_scanner_next_point() void
+    }
+
+    class BLE {
+        +BLE_init(name) void
+        +BLE_sendStr(data, interval) void
+        +BLE_sendTMR(data) void
+        +BLE_receiveAndReturnData() string
+        +BLE_isConnected() bool
+    }
+
+    class TMRFilter {
+        +float buf[5]
+        +int cnt
+        +float k_est
+        +float k_err
+        +boolean k_init
+        +apply(raw, mode) float
+    }
+
+    ScanTask_C --> Motor : controls
+    ScannerModule --> ScanTask_C : owns
+    ScannerModule --> Motor : drives
+    ScannerModule --> BLE : reports via
+    ScannerModule --> TMRFilter : acquires via

@@ -1,0 +1,37 @@
+/* ──────────────────────────────────────────
+   全局样式 & CSS 变量
+   ────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:       #07111f;
+  --panel:    #0c1d35;
+  --panel2:   #0f2244;
+  --border:   #1b3d6f;
+  --border2:  #254f8a;
+  --accent:   #00d4ff;
+  --accent2:  #4fc3f7;
+  --accent3:  #0099cc;
+  --gold:     #ffd700;
+  --red:      #ff3a3a;
+  --green:    #00e676;
+  --text:     #d0e4f8;
+  --dim:      #6b8fba;
+  --white:    #ffffff;
+  --yellow:   #ffc107;
+  --orange:   #ff7043;
+}
+
+html, body, #app {
+  height: 100%; width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Microsoft YaHei', 'PingFang SC', 'Helvetica Neue', sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* 滚动条美化 */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: var(--panel); }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
